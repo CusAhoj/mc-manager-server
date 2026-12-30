@@ -187,7 +187,7 @@ def configure_updates(config: Config) -> None:
     config.set("github.update_channel", channel)
 
 
-def configure_autostart(config: Config) -> None:
+def configure_autostart(config: Config, run_both: bool = False) -> None:
     header("Start automatically at login")
     os_type = get_os_type()
     method = {
@@ -195,15 +195,17 @@ def configure_autostart(config: Config) -> None:
         "macOS": "a LaunchAgent in ~/Library/LaunchAgents",
     }.get(os_type.value, "your init system")
 
-    print(f"On {os_type.value} this uses {method}.\n")
-    if not ask_yes_no("Register the agent to start at login?", True):
+    what = "the bot and the agent together" if run_both else "the agent"
+    print(f"On {os_type.value} this uses {method}.")
+    print(f"It will start {what} at login.\n")
+    if not ask_yes_no("Register it to start at login?", True):
         print("  Skipped. Register it later with: python -m installer.install_agent")
         return
 
     from installer.autostart import AutostartError, install_autostart
 
     try:
-        result = install_autostart()
+        result = install_autostart(run_both=run_both)
         print(f"\n  Registered via {result.get('method')}.")
         if result.get("path"):
             print(f"  {result['path']}")
@@ -264,6 +266,7 @@ def main() -> None:
     role = {"1": "bot", "2": "agent", "3": "both"}.get(choice, "agent")
 
     config = Config()
+    config.set("service.role", role)
 
     configure_bot(config)
     configure_secret(config, role)
@@ -272,28 +275,42 @@ def main() -> None:
         configure_device(config)
         configure_updates(config)
 
-    configure_channel(config)
+    # A machine that only runs an agent and talks to a bot elsewhere needs the
+    # control channel id. When this machine also hosts the bot, the bot creates
+    # the channel and saves the id itself, so there is nothing to type here.
+    if role == "agent":
+        configure_channel(config)
 
     if role in ("agent", "both"):
-        configure_autostart(config)
+        configure_autostart(config, run_both=(role == "both"))
         print_permissions_notice()
 
     header("Done")
     print(f"Configuration written to {get_config_dir() / 'config.yaml'}\n")
 
-    if role in ("bot", "both"):
+    if role == "both":
+        print("Start everything (bot + agent) with:\n    python -m run_service\n")
+        print(
+            "On first launch the bot creates its Discord channels automatically\n"
+            "when it is invited to exactly one server and has the Manage\n"
+            "Channels permission, and the agent attaches to them. There is no\n"
+            "channel id to copy. If the bot is in several servers, run\n"
+            "/setup_server in the one you want instead.\n"
+        )
+    elif role == "bot":
         print("Start the bot with:\n    python -m bot.main\n")
         print(
-            "Then, in your Discord server, run /setup_server once. It creates\n"
-            "the channels and shows the control channel id that every agent\n"
-            "needs in its configuration.\n"
+            "On first launch it sets up its channels automatically when it is\n"
+            "in exactly one server; otherwise run /setup_server there.\n"
         )
-    if role in ("agent", "both"):
+    elif role == "agent":
         print("Start the agent with:\n    python -m client.main\n")
         if not config.get("discord.control_channel_id"):
             print(
-                "This agent still has no control channel id. Run /setup_server\n"
-                "on the bot, then re-run this wizard or edit the config file.\n"
+                "This agent has no control channel id yet; it will connect and\n"
+                "wait. Put the bot's control channel id in this machine's config\n"
+                "as discord.control_channel_id (the bot logs it, and\n"
+                "/setup_server reports it), or re-run this wizard.\n"
             )
 
 

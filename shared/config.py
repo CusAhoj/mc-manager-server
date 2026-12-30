@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import platform
 import uuid
@@ -85,12 +86,16 @@ class Config:
         self.load()
 
     def load(self) -> None:
+        # Deep-copy the defaults so nested dicts are never shared with the
+        # module-level DEFAULT_CONFIG; a shallow copy let one Config mutate the
+        # defaults for every other Config in the process.
+        defaults = copy.deepcopy(DEFAULT_CONFIG)
         if self._path.exists():
             with open(self._path, encoding="utf-8") as f:
                 loaded = yaml.safe_load(f) or {}
-            self._data = self._deep_merge(DEFAULT_CONFIG, loaded)
+            self._data = self._deep_merge(defaults, loaded)
         else:
-            self._data = DEFAULT_CONFIG.copy()
+            self._data = defaults
             self._data["device"]["device_id"] = generate_device_id()
             self.save()
 

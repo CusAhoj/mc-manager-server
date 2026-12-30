@@ -153,9 +153,7 @@ class TestRedaction:
     def test_discord_token_is_redacted(self):
         # Built from fragments at runtime so no Discord-token-shaped literal
         # sits in the source, where secret scanners would flag the fake value.
-        fake = ".".join(
-            ["MTIzNDU2Nzg5MDEyMzQ1Njc4", "GAbCdE", "abcdefghijklmnopqrstuvwxyz1234567"]
-        )
+        fake = ".".join(["MTIzNDU2Nzg5MDEyMzQ1Njc4", "GAbCdE", "abcdefghijklmnopqrstuvwxyz1234567"])
         assert fake not in self._format(f"connecting with {fake}")
 
     def test_keyword_secrets_are_redacted(self):

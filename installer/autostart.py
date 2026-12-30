@@ -15,6 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from shared.config import get_config_dir
 from shared.platform_utils import OSType, get_os_type
 
 log = logging.getLogger("installer.autostart")
@@ -25,6 +26,15 @@ TASK_NAME = "RemotePCManagerAgent"
 
 class AutostartError(RuntimeError):
     pass
+
+
+def _program_args(run_both: bool) -> list[str]:
+    """The ``-m`` arguments autostart should launch.
+
+    ``run_both`` starts the combined bot+agent service (for a machine that
+    hosts the bot and is also controlled); otherwise just the client agent.
+    """
+    return ["-m", "run_service"] if run_both else ["-m", "client.main"]
 
 
 def get_launch_agent_path() -> Path:
@@ -53,7 +63,7 @@ def _python_executable() -> str:
 # -- macOS -----------------------------------------------------------------
 
 
-def install_macos_launch_agent(log_dir: Path | None = None) -> Path:
+def install_macos_launch_agent(log_dir: Path | None = None, run_both: bool = False) -> Path:
     root = _project_root()
     python = _python_executable()
     logs = log_dir or (Path.home() / "Library" / "Logs" / "RemotePCManager")
@@ -61,7 +71,7 @@ def install_macos_launch_agent(log_dir: Path | None = None) -> Path:
 
     plist = {
         "Label": SERVICE_LABEL,
-        "ProgramArguments": [python, "-m", "client.main"],
+        "ProgramArguments": [python, *_program_args(run_both)],
         "WorkingDirectory": str(root),
         "RunAtLoad": True,
         "KeepAlive": {"SuccessfulExit": False, "NetworkState": True},
@@ -142,14 +152,36 @@ def macos_agent_status() -> dict:
 # -- Windows ---------------------------------------------------------------
 
 
-def install_windows_task() -> str:
-    root = _project_root()
+def _windows_executable() -> str:
+    """The interpreter to launch; prefer pythonw.exe so no console appears."""
     python = _python_executable()
-    # pythonw.exe runs without a console window.
     pythonw = Path(python).with_name("pythonw.exe")
-    executable = str(pythonw) if pythonw.exists() else python
+    return str(pythonw) if pythonw.exists() else python
 
-    command = f'"{executable}" -m client.main'
+
+def _windows_launcher_body(run_both: bool) -> str:
+    # Scheduled tasks and the Startup folder start in the system directory, so
+    # the launcher must cd into the project root before "python -m" can find
+    # the packages. "start" detaches pythonw so no console window lingers.
+    root = _project_root()
+    module_args = " ".join(_program_args(run_both))
+    return f'@echo off\r\ncd /d "{root}"\r\nstart "" "{_windows_executable()}" {module_args}\r\n'
+
+
+def get_windows_launcher_path() -> Path:
+    return get_config_dir() / "autostart" / "run-agent.cmd"
+
+
+def _write_windows_launcher(run_both: bool) -> Path:
+    launcher = get_windows_launcher_path()
+    launcher.parent.mkdir(parents=True, exist_ok=True)
+    launcher.write_text(_windows_launcher_body(run_both), encoding="utf-8")
+    log.info("Wrote Windows launcher %s", launcher)
+    return launcher
+
+
+def install_windows_task(run_both: bool = False) -> str:
+    launcher = _write_windows_launcher(run_both)
     result = subprocess.run(
         [
             "schtasks",
@@ -157,7 +189,7 @@ def install_windows_task() -> str:
             "/TN",
             TASK_NAME,
             "/TR",
-            command,
+            f'"{launcher}"',
             "/SC",
             "ONLOGON",
             # Highest available privileges within the user's own session.
@@ -168,7 +200,6 @@ def install_windows_task() -> str:
         ],
         capture_output=True,
         text=True,
-        cwd=str(root),
         check=False,
     )
     if result.returncode != 0:
@@ -184,6 +215,9 @@ def uninstall_windows_task() -> bool:
         text=True,
         check=False,
     )
+    launcher = get_windows_launcher_path()
+    if launcher.exists():
+        launcher.unlink()
     if result.returncode == 0:
         log.info("Removed scheduled task %s", TASK_NAME)
         return True
@@ -202,7 +236,7 @@ def windows_task_status() -> dict:
     return {"installed": installed, "running": running, "task": TASK_NAME}
 
 
-def install_windows_startup_shortcut() -> Path:
+def install_windows_startup_shortcut(run_both: bool = False) -> Path:
     """Fallback autostart: a .cmd file in the user's Startup folder."""
     startup = (
         Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
@@ -214,16 +248,8 @@ def install_windows_startup_shortcut() -> Path:
     )
     startup.mkdir(parents=True, exist_ok=True)
 
-    root = _project_root()
-    python = _python_executable()
-    pythonw = Path(python).with_name("pythonw.exe")
-    executable = str(pythonw) if pythonw.exists() else python
-
     script = startup / "RemotePCManagerAgent.cmd"
-    script.write_text(
-        f'@echo off\r\ncd /d "{root}"\r\nstart "" "{executable}" -m client.main\r\n',
-        encoding="utf-8",
-    )
+    script.write_text(_windows_launcher_body(run_both), encoding="utf-8")
     log.info("Created startup script %s", script)
     return script
 
@@ -247,18 +273,20 @@ def uninstall_windows_startup_shortcut() -> bool:
 # -- Cross-platform entry points -------------------------------------------
 
 
-def install_autostart() -> dict:
+def install_autostart(run_both: bool = False) -> dict:
+    """Register autostart. ``run_both`` launches the combined bot+agent service
+    (for a machine that hosts the bot and is itself controlled)."""
     os_type = get_os_type()
     if os_type is OSType.MACOS:
-        path = install_macos_launch_agent()
+        path = install_macos_launch_agent(run_both=run_both)
         return {"method": "LaunchAgent", "path": str(path)}
     if os_type is OSType.WINDOWS:
         try:
-            task = install_windows_task()
+            task = install_windows_task(run_both=run_both)
             return {"method": "Task Scheduler", "task": task}
         except AutostartError as exc:
             log.warning("Task Scheduler failed (%s); using the Startup folder", exc)
-            path = install_windows_startup_shortcut()
+            path = install_windows_startup_shortcut(run_both=run_both)
             return {"method": "Startup folder", "path": str(path)}
     raise AutostartError(
         f"Autostart is not implemented for {os_type.value}. Start the agent "

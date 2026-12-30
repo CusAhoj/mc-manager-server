@@ -112,6 +112,10 @@ class ServerSetupCog(BaseCog):
 
         await self.bot.refresh_status_panel(force=True)
 
+    async def provision(self, guild: discord.Guild, recreate: bool = False) -> dict[str, str]:
+        """Public entry point so the bot can auto-provision on first run."""
+        return await self._provision(guild, recreate)
+
     async def _provision(self, guild: discord.Guild, recreate: bool) -> dict[str, str]:
         report: dict[str, str] = {}
 

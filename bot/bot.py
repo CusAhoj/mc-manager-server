@@ -42,6 +42,26 @@ COGS = [
 ]
 
 
+def _auto_provision_blocker(guilds) -> str | None:
+    """Return why automatic setup cannot run, or None if it is safe to run.
+
+    Factored out of the bot so the decision can be unit-tested without a live
+    gateway. Automatic setup is only safe when the bot is in exactly one server
+    and may manage its channels there.
+    """
+    count = len(guilds)
+    if count == 0:
+        return "the bot is in no servers yet (invite it with the OAuth link first)"
+    if count > 1:
+        return f"the bot is in {count} servers, so the target is ambiguous"
+    guild = guilds[0]
+    me = getattr(guild, "me", None)
+    perms = getattr(me, "guild_permissions", None) if me is not None else None
+    if perms is None or not getattr(perms, "manage_channels", False):
+        return "the bot lacks the Manage Channels permission in its server"
+    return None
+
+
 class RemotePCBot(commands.Bot):
     def __init__(self, config: Config, shared_secret: str):
         intents = discord.Intents.default()
@@ -99,7 +119,8 @@ class RemotePCBot(commands.Bot):
                     self.control_channel_id,
                 )
         else:
-            log.warning("No control channel configured; run /setup_server")
+            log.info("No control channel configured; attempting automatic setup")
+            await self._auto_provision()
 
         await self.change_presence(
             activity=discord.Activity(
@@ -112,6 +133,31 @@ class RemotePCBot(commands.Bot):
     def set_control_channel(self, channel: discord.TextChannel) -> None:
         self.control_channel_id = channel.id
         self.dispatcher.set_channel(channel)
+
+    async def _auto_provision(self) -> None:
+        """Create the bot's channels automatically on first run.
+
+        Acts only when the bot is in exactly one server and may manage its
+        channels, so it never guesses in an ambiguous multi-server setup. In
+        any other case it logs a hint to run /setup_server by hand. This is
+        what lets a machine that hosts both the bot and an agent set itself up
+        with no manual channel-id copying.
+        """
+        reason = _auto_provision_blocker(self.guilds)
+        if reason is not None:
+            log.warning("Automatic setup skipped: %s. Run /setup_server by hand.", reason)
+            return
+
+        guild = self.guilds[0]
+        cog = self.get_cog("ServerSetupCog")
+        if cog is None:  # pragma: no cover - cog is always loaded in setup_hook
+            log.error("Server setup cog is not loaded; cannot auto-provision")
+            return
+        try:
+            await cog.provision(guild, recreate=False)
+            log.info("Automatic setup complete in server '%s'", guild.name)
+        except discord.HTTPException:
+            log.exception("Automatic setup failed; run /setup_server by hand")
 
     async def on_message(self, message: discord.Message) -> None:
         if self.control_channel_id is None or message.channel.id != self.control_channel_id:

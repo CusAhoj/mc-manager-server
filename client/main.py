@@ -55,11 +55,10 @@ async def run() -> None:
     if not config.shared_secret:
         _fatal("No shared secret configured.\nIt must match the secret configured on the bot.")
     if config.get("discord.control_channel_id") is None:
-        _fatal(
-            "No control channel configured.\n"
-            "Run /setup_server in Discord, then put the reported channel id "
-            "in this agent's config as discord.control_channel_id."
-        )
+        # Not fatal: the agent connects and waits. When this machine also hosts
+        # the bot, the bot provisions the channel automatically and the agent
+        # attaches to it; otherwise run /setup_server in Discord.
+        log.info("No control channel yet; the agent will wait for one to appear.")
 
     # On the very first start, walk the user through granting the OS
     # permissions the agent needs. Headless starts only log what is missing.

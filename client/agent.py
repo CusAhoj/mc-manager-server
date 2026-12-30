@@ -26,6 +26,9 @@ log = logging.getLogger("client.agent")
 
 HEARTBEAT_INTERVAL = 30
 REGISTER_RETRY_INTERVAL = 60
+# While no control channel is known yet, poll this often for one to appear.
+# The bot on this same machine provisions it automatically on first run.
+CHANNEL_POLL_INTERVAL = 10
 
 
 class RemotePCAgent(discord.Client):
@@ -49,6 +52,7 @@ class RemotePCAgent(discord.Client):
         self._registered = False
         self._heartbeat_task: asyncio.Task | None = None
         self._housekeeping_task: asyncio.Task | None = None
+        self._channel_watch_task: asyncio.Task | None = None
         self._processing: set[str] = set()
         self.started_at = time.time()
 
@@ -62,31 +66,63 @@ class RemotePCAgent(discord.Client):
             self.device_id,
         )
 
-        if self.control_channel_id is None:
-            log.error(
-                "No control channel configured. Run the setup wizard, or set "
-                "discord.control_channel_id in the agent config."
+        if await self._attach_control_channel():
+            await self.register()
+        else:
+            log.warning(
+                "No control channel yet. If this machine also hosts the bot it "
+                "creates one automatically on first run; otherwise run "
+                "/setup_server in Discord. Waiting for it to appear."
             )
-            return
-
-        channel = self.get_channel(self.control_channel_id)
-        if not isinstance(channel, discord.TextChannel):
-            log.error(
-                "Control channel %s is not visible to this agent. Check that "
-                "the bot is in the server and the id is correct.",
-                self.control_channel_id,
-            )
-            return
-
-        self.control_channel = channel
-        log.info("Using control channel #%s", channel.name)
-
-        await self.register()
 
         if self._heartbeat_task is None or self._heartbeat_task.done():
             self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
         if self._housekeeping_task is None or self._housekeeping_task.done():
             self._housekeeping_task = asyncio.create_task(self._housekeeping_loop())
+        if self.control_channel is None and (
+            self._channel_watch_task is None or self._channel_watch_task.done()
+        ):
+            self._channel_watch_task = asyncio.create_task(self._channel_watch_loop())
+
+    async def _attach_control_channel(self) -> bool:
+        """Resolve and remember the control channel.
+
+        Re-reads the configuration from disk when no id is known yet, so an
+        agent that started before the bot provisioned the channel picks up the
+        id the bot saved to the shared config file. Returns True once a usable
+        text channel is attached. Safe to call repeatedly.
+        """
+        if self.control_channel_id is None:
+            # The bot on this machine may have written the id after we started.
+            try:
+                self.config.load()
+            except Exception:  # noqa: BLE001 - a bad reload must not kill the agent
+                log.exception("Could not reload the configuration file")
+            self.control_channel_id = self.config.get("discord.control_channel_id")
+        if self.control_channel_id is None:
+            return False
+
+        channel = self.get_channel(self.control_channel_id)
+        if not isinstance(channel, discord.TextChannel):
+            return False
+        if self.control_channel is None:
+            log.info("Using control channel #%s", channel.name)
+        self.control_channel = channel
+        return True
+
+    async def _channel_watch_loop(self) -> None:
+        """Wait for the control channel to appear, then register once."""
+        await self.wait_until_ready()
+        while not self.is_closed() and self.control_channel is None:
+            try:
+                await asyncio.sleep(CHANNEL_POLL_INTERVAL)
+                if await self._attach_control_channel():
+                    await self.register()
+                    return
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - the loop must survive anything
+                log.exception("Error while waiting for the control channel")
 
     async def on_resumed(self) -> None:
         log.info("Gateway session resumed")
@@ -323,7 +359,7 @@ class RemotePCAgent(discord.Client):
         await self.perform_restart()
 
     async def close(self) -> None:
-        for task in (self._heartbeat_task, self._housekeeping_task):
+        for task in (self._heartbeat_task, self._housekeeping_task, self._channel_watch_task):
             if task is not None and not task.done():
                 task.cancel()
         await self.handlers.shutdown()

@@ -176,42 +176,49 @@ chmod +x installer/macos/install.sh
 | Sdílené tajemství | Nech vygenerovat — **zkopíruj si ho**, budeš ho potřebovat na druhém PC |
 | Název počítače | Např. `Main-PC` |
 | GitHub repozitář | `CusAhoj/mc-manager-server` |
-| Control channel ID | Zatím přeskoč, doplníš v kroku 3 |
+| Control channel ID | **Přeskoč** — na tomhle stroji se vytvoří automaticky |
 | Spouštět při přihlášení? | **ano** |
 
 > Sdílené tajemství je druhý klíč, kterým se šifruje provoz. **Musí být
 > identické na všech strojích.** Ulož si ho do správce hesel.
 
-#### Spuštění bota
+#### Spuštění (bot i agent zároveň)
+
+Na počítači, který hostuje bota i agenta, spusť **jeden** příkaz:
 
 ```bash
 # macOS / Linux
-.venv/bin/python -m bot.main
+.venv/bin/python -m run_service
 
 # Windows
-.venv\Scripts\python.exe -m bot.main
+.venv\Scripts\python.exe -m run_service
 ```
 
-Mělo by se objevit:
+`run_service` spustí bota i agenta a oba drží naživu (když některý spadne,
+restartuje ho). Totéž spouští i autostart při přihlášení. Mělo by se objevit:
 
 ```
 2026-12-30 21:04:11 | INFO | bot | Connected as Remote PC Manager#1234
 2026-12-30 21:04:11 | INFO | bot | Synced 41 slash commands
+2026-12-30 21:04:12 | INFO | bot | Automatic setup complete in server 'Můj server'
 ```
 
-Bota zatím nech běžet.
+Nech to běžet.
 
 ---
 
-### 3. Nastavení Discord serveru
+### 3. Nastavení Discord serveru (proběhne samo)
 
-V Discordu napiš:
+Jakmile bota poprvé spustíš a je pozvaný **v jednom** serveru s právem
+Manage Channels, vytvoří si kategorii **Remote PC Manager** a tři kanály
+**sám** — nemusíš dělat nic. Jen když je bot ve více serverech, napiš v tom
+správném ručně:
 
 ```
 /setup_server
 ```
 
-Bot sám vytvoří kategorii **Remote PC Manager** a v ní tři kanály:
+Tak či tak vzniknou tři kanály:
 
 | Kanál | K čemu |
 |---|---|
@@ -261,29 +268,10 @@ Můžeš ho spustit i kdykoli ručně:
 Když agent běží na pozadí jako LaunchAgent (bez terminálu), průvodce
 neblokuje start — jen zapíše do logu, co chybí.
 
-#### Doplnění control channel ID na prvním počítači
+#### Hotovo — agent už běží
 
-Otevři konfiguraci:
-
-- Windows: `%APPDATA%\RemotePCManager\config.yaml`
-- macOS: `~/Library/Application Support/RemotePCManager/config.yaml`
-
-Najdi a doplň:
-
-```yaml
-discord:
-  control_channel_id: 1234567890123456789   # ID z /setup_server
-```
-
-Spusť agenta:
-
-```bash
-# macOS
-.venv/bin/python -m client.main
-
-# Windows
-.venv\Scripts\python.exe -m client.main
-```
+Protože tenhle počítač spouští bota i agenta přes `run_service`, control
+channel se vytvořil sám a agent se k němu připojil. Nic nedoplňuješ.
 
 Ověř v Discordu:
 
@@ -291,7 +279,8 @@ Ověř v Discordu:
 /devices
 ```
 
-Měl bys vidět `Main-PC` jako online.
+Měl bys vidět `Main-PC` jako online. (Control channel id ručně doplňuješ
+jen na počítači, kde běží **jen agent** a bot je jinde — viz krok 4.)
 
 ---
 

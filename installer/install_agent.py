@@ -16,7 +16,7 @@ from installer.autostart import (  # noqa: E402
     install_autostart,
     uninstall_autostart,
 )
-from shared.config import get_config_dir  # noqa: E402
+from shared.config import Config, get_config_dir  # noqa: E402
 from shared.platform_utils import get_os_type  # noqa: E402
 
 
@@ -28,12 +28,15 @@ def do_install() -> int:
             "    python -m installer.setup_wizard"
         )
         return 1
+    # "both" machines autostart the combined bot+agent service; the wizard
+    # records the role so this stays correct without asking again.
+    run_both = Config(config_file).get("service.role") == "both"
     try:
-        result = install_autostart()
+        result = install_autostart(run_both=run_both)
     except AutostartError as exc:
         print(f"Autostart registration failed: {exc}")
         return 1
-    print(f"Registered via {result.get('method')}.")
+    print(f"Registered via {result.get('method')}" + (" (bot + agent)." if run_both else "."))
     for key in ("path", "task"):
         if result.get(key):
             print(f"  {result[key]}")
