@@ -23,6 +23,12 @@ class TestResolvePath:
     def test_expands_user(self):
         assert resolve_path("~", must_exist=True) == Path.home().resolve()
 
+    def test_relative_path_resolves_against_home(self):
+        # A bare "Downloads" must mean the one in the user's home directory,
+        # not a folder under wherever the agent process happens to run.
+        resolved = resolve_path("some-relative-subdir", must_exist=False)
+        assert resolved == (Path.home() / "some-relative-subdir").resolve()
+
     def test_missing_path_raises(self, sandbox):
         with pytest.raises(FileOperationError, match="does not exist"):
             resolve_path(str(sandbox / "nope"))

@@ -91,6 +91,7 @@ class RemotePCBot(commands.Bot):
         self.status_channel_id: int | None = config.get("discord.status_channel_id")
         self._status_message_id: int | None = config.get("discord.status_message_id")
         self._last_status_signature: str | None = None
+        self._guild_synced = False
 
     async def setup_hook(self) -> None:
         for cog in COGS:
@@ -107,6 +108,8 @@ class RemotePCBot(commands.Bot):
     async def on_ready(self) -> None:
         log.info("Connected as %s (id %s)", self.user, self.user.id if self.user else "?")
         log.info("Authorized users: %d", len(self.access.authorized_users))
+
+        await self._sync_guild_commands()
 
         if self.control_channel_id:
             channel = self.get_channel(self.control_channel_id)
@@ -133,6 +136,28 @@ class RemotePCBot(commands.Bot):
     def set_control_channel(self, channel: discord.TextChannel) -> None:
         self.control_channel_id = channel.id
         self.dispatcher.set_channel(channel)
+
+    async def _sync_guild_commands(self) -> None:
+        """Make the slash commands appear immediately in the bot's server.
+
+        The global sync in setup_hook can take up to an hour before Discord
+        shows the commands to users; copying them to the single guild and
+        syncing there is instant. Skipped when the bot is in several servers.
+        """
+        if self._guild_synced or len(self.guilds) != 1:
+            return
+        guild = self.guilds[0]
+        try:
+            self.tree.copy_global_to(guild=guild)
+            synced = await self.tree.sync(guild=guild)
+            self._guild_synced = True
+            log.info(
+                "Synced %d commands to server '%s' for instant availability",
+                len(synced),
+                guild.name,
+            )
+        except discord.HTTPException:
+            log.exception("Could not sync commands to the guild; they will appear globally")
 
     async def _auto_provision(self) -> None:
         """Create the bot's channels automatically on first run.

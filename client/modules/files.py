@@ -25,6 +25,12 @@ def resolve_path(raw: str, must_exist: bool = True) -> Path:
         raise FileOperationError("A path is required.")
     try:
         path = Path(os.path.expandvars(raw.strip())).expanduser()
+        if not path.is_absolute():
+            # Resolve relative paths against the user's home directory, not the
+            # agent's working directory. People expect "Downloads" or
+            # "Documents" to mean the ones in their home folder, not ones under
+            # wherever the agent process happens to run.
+            path = Path.home() / path
         resolved = path.resolve()
     except (OSError, RuntimeError) as exc:
         raise FileOperationError(f"Invalid path {raw!r}: {exc}") from exc
