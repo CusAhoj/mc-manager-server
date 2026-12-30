@@ -1,0 +1,45 @@
+[project]
+name = "remote-pc-manager"
+version = "1.0.0"
+description = "Remote management of your own computers over Discord"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+exclude = [".venv", "venv", "dist", "build/__pycache__"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "F",    # pyflakes
+    "W",    # pycodestyle warnings
+    "I",    # isort
+    "UP",   # pyupgrade
+    "B",    # flake8-bugbear
+    "C4",   # flake8-comprehensions
+    "SIM",  # flake8-simplify
+]
+ignore = [
+    "E501",    # line length is handled by the formatter
+    "B008",    # function calls in argument defaults are idiomatic in discord.py
+    "SIM105",  # contextlib.suppress is not clearer than try/except/pass here
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests deliberately import for side effects and shadow builtins.
+"tests/*" = ["B011", "SIM117"]
+# Entry points must adjust sys.path before importing project modules.
+"bot/main.py" = ["E402"]
+"client/main.py" = ["E402"]
+"installer/setup_wizard.py" = ["E402"]
+"installer/install_agent.py" = ["E402"]
+"build/make_release.py" = ["E402"]
+"tests/conftest.py" = ["E402"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+# pytest is configured in pytest.ini, which takes precedence over this file;
+# keeping a second copy here would only drift.

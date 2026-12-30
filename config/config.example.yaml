@@ -1,0 +1,81 @@
+# Remote PC Manager - example configuration
+#
+# This file is a REFERENCE ONLY. Do not put real secrets here: this path is
+# inside the repository and would be committed.
+#
+# The real configuration lives outside the repository, written by the setup
+# wizard:
+#
+#   macOS    ~/Library/Application Support/RemotePCManager/config.yaml
+#   Windows  %APPDATA%\RemotePCManager\config.yaml
+#
+# Create it with:
+#   python -m installer.setup_wizard
+
+discord:
+  # From https://discord.com/developers/applications -> Bot -> Reset Token.
+  # Identical on the bot and on every agent.
+  # Can also be supplied as the DISCORD_BOT_TOKEN environment variable.
+  bot_token: ""
+
+  # Discord user IDs permitted to issue commands. Everyone else is refused.
+  # Enable Developer Mode in Discord, then right-click your name -> Copy User ID.
+  # The bot refuses to start with an empty list.
+  authorized_users: []
+    # - 123456789012345678
+
+  # Created by /setup_server. Identical on the bot and on every agent.
+  control_channel_id: null
+
+  # Where the live status embed is posted. Set by /setup_server.
+  status_channel_id: null
+  status_message_id: null
+
+  # Informational only; commands work in any channel the bot can see.
+  command_channel_id: null
+
+device:
+  # Generated once per machine. Never copy this between machines.
+  device_id: ""
+
+  # How this machine appears in Discord. Must be unique across your fleet.
+  device_name: "My-PC"
+
+github:
+  # Repository that publishes the releases this agent updates from.
+  repository: "CusAhoj/mc-manager-server"
+
+  # stable = released versions only; beta = include pre-releases.
+  update_channel: "stable"
+
+  # Optional personal access token, only needed for a private repository
+  # or to avoid anonymous API rate limits.
+  token: ""
+
+logging:
+  # DEBUG, INFO, WARNING, ERROR
+  level: "INFO"
+  max_file_size_mb: 10
+  max_files: 5
+
+security:
+  # The key that encrypts all bot <-> agent traffic. Generate it once and
+  # use the SAME value on the bot and on every agent.
+  # Can also be supplied as the RPCM_SHARED_SECRET environment variable.
+  shared_secret: ""
+
+  # Commands accepted per user per minute.
+  rate_limit_commands_per_minute: 30
+
+  # Idle timeout for an interactive shell session, in seconds.
+  terminal_timeout_seconds: 300
+
+  # Concurrent interactive sessions allowed on this machine.
+  max_terminal_sessions: 3
+
+  # Extra substrings to refuse, on top of the built-in guard against
+  # commands that would destroy the machine. Matched case-insensitively
+  # against the whitespace-normalised command.
+  blocked_commands:
+    - "shutdown"
+    - "diskutil eraseDisk"

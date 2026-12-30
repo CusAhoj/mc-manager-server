@@ -1,0 +1,222 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, without the leading v (e.g. 1.2.0)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark as a pre-release (beta channel)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  determine-version:
+    name: Determine version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - name: Resolve the version and channel
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+            PRERELEASE="${{ inputs.prerelease }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+            if [[ "$VERSION" == *-* ]]; then PRERELEASE=true; else PRERELEASE=false; fi
+          fi
+
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'$VERSION' is not a valid semantic version"
+            exit 1
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Releasing $VERSION (prerelease=$PRERELEASE)"
+
+  test:
+    name: Test before release
+    needs: determine-version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest==8.4.2 pytest-asyncio==1.3.0
+      - name: Run tests
+        run: pytest -q
+
+  build:
+    name: Build ${{ matrix.platform_tag }}
+    needs: [determine-version, test]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform_tag: windows-x64
+          - os: macos-13
+            platform_tag: macos-x64
+          - os: macos-latest
+            platform_tag: macos-arm64
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Build the archive
+        shell: bash
+        run: |
+          python build/make_release.py \
+            --version "${{ needs.determine-version.outputs.version }}" \
+            --platform "${{ matrix.platform_tag }}"
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ matrix.platform_tag }}
+          path: dist/remote-pc-manager-*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish the release
+    needs: [determine-version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Download every platform archive
+        uses: actions/download-artifact@v5
+        with:
+          path: staging
+          pattern: archive-*
+          merge-multiple: true
+
+      - name: Assemble the release directory
+        run: |
+          mkdir -p dist
+          find staging -type f -name 'remote-pc-manager-*' -exec mv {} dist/ \;
+          ls -la dist
+
+      - name: Generate the combined SHA-256 manifest
+        # Built here rather than merged from the per-platform jobs so the
+        # digests are computed from exactly the files being published.
+        run: |
+          python - <<'PY'
+          import hashlib, json
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          dist = Path("dist")
+          checksums = {}
+          for path in sorted(dist.iterdir()):
+              if path.name == "manifest.json" or not path.is_file():
+                  continue
+              digest = hashlib.sha256()
+              with open(path, "rb") as f:
+                  while chunk := f.read(65536):
+                      digest.update(chunk)
+              checksums[path.name] = digest.hexdigest()
+
+          manifest = {
+              "version": "${{ needs.determine-version.outputs.version }}",
+              "generated_at": datetime.now(timezone.utc).isoformat(),
+              "algorithm": "sha256",
+              "sha256": checksums,
+          }
+          (dist / "manifest.json").write_text(
+              json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+          )
+          for name, digest in sorted(checksums.items()):
+              print(f"{digest}  {name}")
+          PY
+
+      - name: Verify every archive against the manifest
+        run: python build/verify_release.py dist
+
+      - name: Write SHA256SUMS.txt
+        run: |
+          cd dist
+          sha256sum remote-pc-manager-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.determine-version.outputs.version }}
+          name: v${{ needs.determine-version.outputs.version }}
+          prerelease: ${{ needs.determine-version.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          files: |
+            dist/remote-pc-manager-*
+            dist/manifest.json
+            dist/SHA256SUMS.txt
+          body: |
+            ## Remote PC Manager v${{ needs.determine-version.outputs.version }}
+
+            ### Installation
+
+            Download the archive for your platform, unpack it, then run the
+            installer for your operating system:
+
+            | Platform | Asset |
+            |---|---|
+            | Windows 10/11 (x64) | `remote-pc-manager-${{ needs.determine-version.outputs.version }}-windows-x64.zip` |
+            | macOS (Intel) | `remote-pc-manager-${{ needs.determine-version.outputs.version }}-macos-x64.tar.gz` |
+            | macOS (Apple Silicon) | `remote-pc-manager-${{ needs.determine-version.outputs.version }}-macos-arm64.tar.gz` |
+
+            Windows:
+            ```powershell
+            powershell -ExecutionPolicy Bypass -File .\installer\windows\install.ps1
+            ```
+
+            macOS:
+            ```bash
+            ./installer/macos/install.sh
+            ```
+
+            ### Updating an existing install
+
+            Run `/update device:<name> install:True` in Discord. The agent
+            verifies the download against `manifest.json`, backs up the
+            current version, installs, and rolls back automatically if
+            anything fails.
+
+            ### Verifying a download by hand
+
+            ```bash
+            sha256sum -c SHA256SUMS.txt
+            ```

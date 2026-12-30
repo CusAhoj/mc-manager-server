@@ -1,0 +1,10 @@
+# Optional camera and microphone support.
+# Install only if you intend to use /camera and /audio.
+# Both require explicit OS permission grants - see docs/PERMISSIONS.md
+#
+#   pip install -r requirements-media.txt
+
+# numpy is pinned below 2.3 because opencv-python-headless 4.12 requires it.
+numpy==2.2.6
+opencv-python-headless==4.12.0.88
+sounddevice==0.5.2
