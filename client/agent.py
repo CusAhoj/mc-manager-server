@@ -151,6 +151,16 @@ class RemotePCAgent(discord.Client):
         except discord.HTTPException:
             log.exception("Registration failed; will retry on the next heartbeat")
 
+    async def _publish(self, message: Message) -> None:
+        """Encode a protocol message and post it to the control channel."""
+        if self.control_channel is None:
+            return
+        encoded = encode_message(self.cipher, message)
+        files = []
+        if encoded.needs_attachment:
+            files.append(discord.File(encoded.as_file_object(), filename=PAYLOAD_FILENAME))
+        await self.control_channel.send(content=encoded.content, files=files)
+
     async def _heartbeat_loop(self) -> None:
         await self.wait_until_ready()
         while not self.is_closed():

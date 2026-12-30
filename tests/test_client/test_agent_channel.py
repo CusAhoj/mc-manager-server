@@ -71,3 +71,29 @@ def test_returns_false_when_channel_not_yet_visible(config):
 
     assert asyncio.run(agent._attach_control_channel()) is False
     assert agent.control_channel is None
+
+
+def test_register_publishes_a_decodable_message(config):
+    # Guards against the agent referencing a send helper that does not exist:
+    # a live run crashed here with AttributeError on a missing _publish.
+    from shared.protocol import MessageType
+    from shared.transport import decode_message, is_protocol_message
+
+    agent = _agent(config)
+    channel = _fake_channel()
+    sent: dict = {}
+
+    async def fake_send(content=None, files=None):
+        sent["content"] = content
+        sent["files"] = files
+
+    channel.send = fake_send
+    agent.control_channel = channel
+
+    asyncio.run(agent.register())
+
+    assert agent._registered is True
+    assert is_protocol_message(sent["content"])
+    message = decode_message(agent.cipher, sent["content"], None)
+    assert message.type is MessageType.REGISTER
+    assert message.device_id == config.device_id

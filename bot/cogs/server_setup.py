@@ -203,16 +203,23 @@ class ServerSetupCog(BaseCog):
             await existing.delete(reason="Remote PC Manager setup: recreate")
             existing = None
         if existing is not None:
+            # Keep category and topic current; only touch overwrites when we
+            # actually have some (passing None/{} would clear them).
+            edit_kwargs: dict = {"category": category, "topic": topic}
             if overwrites:
-                await existing.edit(overwrites=overwrites, category=category, topic=topic)
+                edit_kwargs["overwrites"] = overwrites
+            await existing.edit(**edit_kwargs)
             return existing
-        return await guild.create_text_channel(
-            name,
-            category=category,
-            overwrites=overwrites,
-            topic=topic,
-            reason="Remote PC Manager setup",
-        )
+        # discord.py rejects overwrites=None, so omit it entirely when there
+        # are none rather than passing a null.
+        create_kwargs: dict = {
+            "category": category,
+            "topic": topic,
+            "reason": "Remote PC Manager setup",
+        }
+        if overwrites:
+            create_kwargs["overwrites"] = overwrites
+        return await guild.create_text_channel(name, **create_kwargs)
 
     @app_commands.command(name="status_panel", description="Post or refresh the live status panel")
     async def status_panel(self, interaction: discord.Interaction) -> None:
